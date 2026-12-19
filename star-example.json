@@ -1,0 +1,111 @@
+{
+  "format": "yoyo-data",
+  "schema_version": 1,
+  "characters": [],
+  "items": [],
+  "account": {
+    "uid": "999999999999999999999999"
+  },
+  "gacha": [
+    {
+      "pool_id": 7001,
+      "record_id": "9999999999999999991",
+      "reward_index": 4,
+      "item_type": "9",
+      "item_id": "10050",
+      "gacha_time_raw": 1797422400
+    },
+    {
+      "pool_id": 7001,
+      "record_id": "9999999999999999991",
+      "reward_index": 2,
+      "item_type": "9",
+      "item_id": "10050",
+      "gacha_time_raw": 1797422400
+    },
+    {
+      "pool_id": 7001,
+      "record_id": "9999999999999999991",
+      "reward_index": 5,
+      "item_type": "9",
+      "item_id": "10050",
+      "gacha_time_raw": 1797422400
+    },
+    {
+      "pool_id": 7001,
+      "record_id": "9999999999999999991",
+      "reward_index": 7,
+      "item_type": "9",
+      "item_id": "10050",
+      "gacha_time_raw": 1797422400
+    },
+    {
+      "pool_id": 7001,
+      "record_id": "9999999999999999991",
+      "reward_index": 9,
+      "item_type": "1",
+      "item_id": "101008",
+      "gacha_time_raw": 1797422400
+    },
+    {
+      "pool_id": 7001,
+      "record_id": "9999999999999999991",
+      "reward_index": 6,
+      "item_type": "9",
+      "item_id": "10050",
+      "gacha_time_raw": 1797422400
+    },
+    {
+      "pool_id": 7001,
+      "record_id": "9999999999999999991",
+      "reward_index": 0,
+      "item_type": "9",
+      "item_id": "10050",
+      "gacha_time_raw": 1797422400
+    },
+    {
+      "pool_id": 7001,
+      "record_id": "9999999999999999991",
+      "reward_index": 1,
+      "item_type": "9",
+      "item_id": "10050",
+      "gacha_time_raw": 1797422400
+    },
+    {
+      "pool_id": 7001,
+      "record_id": "9999999999999999991",
+      "reward_index": 3,
+      "item_type": "9",
+      "item_id": "10050",
+      "gacha_time_raw": 1797422400
+    },
+    {
+      "pool_id": 7001,
+      "record_id": "9999999999999999991",
+      "reward_index": 8,
+      "item_type": "9",
+      "item_id": "10050",
+      "gacha_time_raw": 1797422400
+    }
+  ],
+  "promilia": {
+    "schema_version": 1,
+    "export_revision": 3,
+    "shops": [],
+    "inventory": [],
+    "currencies": [],
+    "handbook": [],
+    "coverage": {
+      "gacha": {
+        "status": "observed",
+        "categories": {
+          "7": {
+            "pages": 1,
+            "complete": true,
+            "observedAt": 1797422444
+          }
+        }
+      }
+    }
+  }
+}
