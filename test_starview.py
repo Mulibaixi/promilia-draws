@@ -32,6 +32,52 @@ class Integration(unittest.TestCase):
         self.path.write_text(json.dumps(self.doc))
         return core.import_file(self.db,self.path)
 
+    def test_raw_fields_survive_exports_and_backup(self):
+        import csv
+        self.doc["gacha"][0].update(category="8", verified=False)
+        self.doc["gacha"][1].update(category="7", verified=True)
+        self.load()
+        rows, coverage = core.snapshot(self.db)
+        backup = core.backup_database(self.db, self.db.parent)
+        self.assertEqual(core.snapshot(backup), (rows, coverage))
+        core.export_file(rows, self.path)
+        restored = self.db.with_name("restored")
+        self.assertEqual(core.import_file(restored, self.path), (10, 0))
+        self.assertEqual(core.import_file(restored, self.path), (0, 10))
+        self.assertEqual(core.records(restored), rows)
+        target = self.path.with_suffix(".csv")
+        core.export_file(rows, target)
+        with target.open(encoding="utf-8-sig", newline="") as source:
+            exported = {r["reward_index"]: r for r in csv.DictReader(source)}
+        for index, category, verified in [("4", "8", "False"), ("2", "7", "True"), ("5", "", "")]:
+            row = exported[index]
+            self.assertEqual((row["category_raw"], row["verified"]), (category, verified))
+            self.assertEqual(row["category"], "未收录类别 7")
+
+    def test_snapshot_during_import(self):
+        import sqlite3
+        from contextlib import closing
+        from unittest.mock import patch
+
+        self.load()
+        with closing(sqlite3.connect(self.db)) as db:
+            db.execute("PRAGMA journal_mode=WAL")
+        project = starview.project
+
+        def import_between_reads(db):
+            rows = project(db)
+            self.doc["account"]["uid"] = "456"
+            self.load()
+            return rows
+
+        with patch.object(starview, "project", import_between_reads):
+            rows, coverage = core.snapshot(self.db)
+        self.assertEqual(len(rows), 10)
+        self.assertEqual(set(coverage), {(rows[0]["uid"], "7")})
+        rows, coverage = core.snapshot(self.db)
+        self.assertEqual(len(rows), 20)
+        self.assertEqual(len(coverage), 2)
+
     def test_projection(self):
         self.assertEqual(self.load(),(10,0))
         rows=core.records(self.db)
@@ -48,6 +94,17 @@ class Integration(unittest.TestCase):
         self.doc["account"]["uid"]=456
         self.load()
         self.assertEqual(len({r["category"] for r in core.records(self.db)}),2)
+
+    def test_same_second_same_id_across_pools_keeps_ten_pulls_together(self):
+        from stats import filtered
+        self.doc["gacha"] = [dict(row, pool_id=pool) for pool in (1002, 1001)
+                             for row in self.doc["gacha"]]
+        self.load()
+        rows = core.records(self.db)
+        selected = filtered(rows, rows[0]["uid"], ("弦定观测", None))
+        self.assertEqual(starview.uncertainty_reason(selected), "同秒多批")
+        self.assertEqual([(r["raw"]["pool_id"], r["raw"]["reward_index"]) for r in selected],
+                         [(pool, i) for pool in (1001, 1002) for i in range(9, -1, -1)])
 
     def test_partial_and_ties(self):
         saved=self.doc["gacha"].pop()

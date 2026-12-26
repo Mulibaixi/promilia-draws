@@ -44,7 +44,7 @@ def picture(master,row,width,height):
 
 
 def inspect_item(parent,events,font):
-    row=events[0][0]
+    row=events[0].row
     win=tk.Toplevel(parent,bg="#eff6fb")
     win.title(row["name"]+"  ·  获得记录")
     win.transient(parent.winfo_toplevel())
@@ -59,8 +59,9 @@ def inspect_item(parent,events,font):
     for k,n,w in zip(table["columns"],("获得时间","卡池名称","出金抽数"),(210,155,100)):
         table.column(k,width=w,anchor="center")
         table.heading(k,text=n)
-    for r,d,start in events:
-        table.insert("","end",values=(r["time"],r["pool"],("首金 " if start else "")+str(d) if d else "—"))
+    for event in events:
+        r=event.row
+        table.insert("","end",values=(r["time"],r["pool"],event.label))
     scroll=ttk.Scrollbar(box,command=table.yview)
     scroll.pack(side="right",fill="y")
     table.config(yscrollcommand=scroll.set)
@@ -69,8 +70,9 @@ def inspect_item(parent,events,font):
 
 def gallery(parent,events,font):
     groups=defaultdict(list)
-    for r,n,start in events:
-        groups[r["kind"],r["name"]].append((r,n,start))
+    for event in events:
+        r=event.row
+        groups[r["kind"],r["name"]].append(event)
     tk.Label(parent,text=f"五星图鉴    {len(groups)} 种  ·  {len(events)} 次     点击查看大图和获得记录",
              font=(font,11,"bold"),bg=parent["bg"],fg="#264a67").pack(anchor="w",pady=(0,8))
     if not groups:
@@ -92,7 +94,7 @@ def gallery(parent,events,font):
     for c in range(4):
         grid.columnconfigure(c,weight=1,uniform="card")
     for i,((kind,name),items) in enumerate(groups.items()):
-        row=items[0][0]
+        row=items[0].row
         card=tk.Frame(grid,bg="white",cursor="hand2")
         card.grid(row=i//4,column=i%4,sticky="nsew",padx=5,pady=(0,12))
         area=tk.Canvas(card,height=106,width=1,bg="#fdf3d9" if kind=="角色" else "#e3f0ff",highlightthickness=0)

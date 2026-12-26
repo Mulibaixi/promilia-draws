@@ -65,12 +65,19 @@ def project(db):
             result.append(dict(uid=PREFIX+uid,pool=banner,category=category,
                                kind=kind,name=name,rarity=stars,time=clock(row["gacha_time_raw"]),
                                id=f"{rid}:{index}",raw=row,code=code,reason=reason))
-    return sorted(result,key=lambda r:(r["time"],
-                  r["raw"]["record_id"],-r["raw"]["reward_index"]))
+    return sorted(result,key=lambda r:(r["time"],r["raw"]["record_id"],
+                  r["uid"],r["raw"]["pool_id"],-r["raw"]["reward_index"]))
 
 
 def pagination(db):
     return {(PREFIX+r["uid"],str(r["code"])):r for r in starstore.coverage(db)}
+
+
+def empty_status(coverage, uid, code):
+    observation = coverage.get((uid, code))
+    if observation is None:
+        return "未观测"
+    return "无记录" if observation["complete"] else "分页未完成"
 
 
 def status(rows, coverage):
@@ -87,15 +94,19 @@ def status(rows, coverage):
     return "所选分类分页完成"
 
 
-def uncertain(rows):
+def uncertainty_reason(rows):
     seen = {}
     for r in rows:
         if r["reason"]:
-            return True
+            return r["reason"]
         batch = (r["raw"]["pool_id"],r["raw"]["record_id"])
         if seen.setdefault(r["time"],batch)!=batch:
-            return True
-    return False
+            return "同秒多批"
+    return ""
+
+
+def uncertain(rows):
+    return bool(uncertainty_reason(rows))
 
 
 def document(rows):

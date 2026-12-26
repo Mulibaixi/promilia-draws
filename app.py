@@ -74,6 +74,8 @@ class App:
         root.minsize(900, 650)
         root.configure(bg=BG)
         self.view = "概览"
+        self.detail_scope = None
+        self.relative_distribution = tk.BooleanVar(root)
         self.watcher = None
         self.worker = ThreadPoolExecutor(max_workers=1)
         self.task = None
@@ -128,7 +130,13 @@ class App:
         self.auto.pack(side="right",padx=4)
         button(bar,"导入 JSON",self.load)
         button(bar,"手动录入",self.manual)
-        button(bar,"导出记录",self.save)
+        export = tk.Menubutton(bar,text="导出备份  ▾",font=(FONT,10,"bold"),
+                               bg=BLUE,fg="white",padx=13,pady=6,relief="flat",cursor="hand2")
+        menu = tk.Menu(export,tearoff=0,font=(FONT,10))
+        export.config(menu=menu)
+        menu.add_command(label="导出当前范围（JSON / CSV）…",command=self.save)
+        menu.add_command(label="备份全部账号（SQLite）…",command=self.backup)
+        export.pack(side="right",padx=4)
         def fit_toolbar(event):
             compact=event.width<985
             self.uid.config(width=13 if compact else 16)
@@ -281,10 +289,11 @@ class App:
                 self.manual("? "+value+" ? ? ?")
         button(win,"用所选时间录入",use,True)
 
-    def refresh(self):
-        self.all = core.records(DB)
-        self.coverage = core.coverage(DB)
+    def refresh(self, selected_uid=None):
+        self.all, self.coverage = core.snapshot(DB)
         self.uid.choices(sorted({r["uid"] for r in self.all} | {k[0] for k in self.coverage}))
+        if selected_uid is not None:
+            self.uid.set(selected_uid)
         self.pools()
 
     def select(self, box, values):
@@ -315,6 +324,9 @@ class App:
         for widget in self.body.winfo_children():
             widget.destroy()
         scope = self.scopes[self.pool.get()]
+        if self.view != "观测明细" or self.detail_scope != (self.uid.get(),scope):
+            self.detail_filters = ("", False, 0)
+        self.detail_scope = self.uid.get(),scope
         self.rows = filtered(self.all,self.uid.get(),scope)
         if self.rows:
             self.root.title(f"星屿 · 蓝原观测手记   {updater.VERSION}     |     {self.pool.get()}")
@@ -340,7 +352,7 @@ class App:
             self.caption.config(text=f"{min(dates)}   —   {max(dates)}    ·    "+("北京时间" if star else "记录时间"))
         account=[r for r in self.all if r["uid"]==self.uid.get()]
         if self.view=="出金分布":
-            distribution.render(self.body,account,self.coverage,scope,FONT)
+            distribution.render(self.body,account,self.coverage,scope,FONT,self.relative_distribution)
             return
         if self.view=="五星图鉴":
             events=dashboard.scoped_history(account,self.coverage,scope)
@@ -352,26 +364,43 @@ class App:
         tools = tk.Frame(self.body,bg=BG)
         tools.pack(fill="x",pady=(0,6))
         label(tools,"观测明细",11,INK,True).pack(side="left")
-        label(tools,"   搜索名称 / ID ",9,MUTED).pack(side="left")
-        query = tk.StringVar()
+        label(tools,"   名称 / ID / 卡池 / 日期 ",9,MUTED).pack(side="left")
+        query = tk.StringVar(value=self.detail_filters[0])
         search = ttk.Entry(tools,textvariable=query,width=18)
         search.pack(side="left")
-        gold = tk.BooleanVar()
+        gold = tk.BooleanVar(value=self.detail_filters[1])
         toggle = tk.Checkbutton(tools,variable=gold,text="仅五星",bg=BG,fg=INK,
                        activebackground=BG,font=(FONT,10))
         toggle.pack(side="left",padx=6)
         info = label(tools,"",9,MUTED)
+        detail = tk.Frame(self.body,bg=BG)
+        detail.pack(side="bottom",fill="x",pady=(6,0))
+        label(detail,"选中行的记录 ID  ",9,MUTED).pack(side="left")
+        identity = tk.StringVar()
+        ttk.Entry(detail,textvariable=identity,state="readonly",font=(FONT,10)).pack(side="left",fill="x",expand=True)
+        reward = label(detail,"",9,MUTED)
+        reward.pack(side="right")
+        visible = []
+        def identify(*_):
+            selected = tree.selection()
+            row = visible[tree.index(selected[0])] if selected else None
+            raw = row.get("raw") if row else None
+            identity.set(raw["record_id"] if raw else row["id"] if row else "")
+            reward.config(text=f"  奖励序号 {raw['reward_index']}" if raw else "")
         page = 0
         def show(target):
             nonlocal page
             needle = query.get().strip().casefold()
             hits = [r for r in reversed(self.rows) if (not gold.get() or (r["rarity"]==5 and not r.get("reason")))
-                    and (needle in r["name"].casefold() or needle in r["id"].casefold())]
+                    and (not needle or any(needle in r[k].casefold() for k in ("name","id","pool","time")))]
             pages = max(1,(len(hits)+99)//100)
             page = min(max(0,target),pages-1)
+            self.detail_filters = query.get(), gold.get(), page
             info.config(text=f"{len(hits)} 条   ·   {page+1} / {pages}")
             tree.delete(*tree.get_children())
-            for i,r in enumerate(hits[page*100:page*100+100]):
+            visible[:] = hits[page*100:page*100+100]
+            identify()
+            for i,r in enumerate(visible):
                 tag = "gold" if r["rarity"]==5 else ("stripe" if i%2 else "plain")
                 values = [r[k] or "—" for k in cols]
                 if r.get("reason"):
@@ -389,6 +418,7 @@ class App:
         for key,title,width in zip(cols,("类型","名称","星级","观测类别","卡池名称","抽卡时间"),(70,150,55,105,125,175)):
             tree.heading(key,text=title)
             tree.column(key,width=width,anchor="center")
+        tree.bind("<<TreeviewSelect>>",identify)
         tree.tag_configure("pending",foreground="#a25342",background="#fff2ed")
         tree.tag_configure("gold",foreground="#986114",background="#fff7e6")
         scroll = ttk.Scrollbar(self.body,command=tree.yview)
@@ -396,11 +426,11 @@ class App:
         tree.configure(yscrollcommand=scroll.set)
         tree.pack(fill="both",expand=True)
         tree.tag_configure("stripe",background="#f5fafe")
-        show(0)
+        show(self.detail_filters[2])
 
-    def imported(self, result):
+    def imported(self, result, selected_uid=None):
         added, skipped = result
-        self.refresh()
+        self.refresh(selected_uid)
         self.status.config(text=f"新增 {added} 行    ·    已有 {skipped} 行    ·    导出文件包含完整账号")
 
     def star_details(self):
@@ -521,16 +551,21 @@ class App:
                     f"账号  {uid.get().strip()}\n卡池  {category.get()} / {pool.get().strip()}\n共 {len(rows)} 条\n\n请确认所有记录均来自这一卡池。其他卡池请分批录入。", parent=win):
                 return
             result = core.import_rows(DB,rows)
-            self.uid.set(rows[0]["uid"])
             self.pool.set(category.get()+"  /  "+rows[0]["pool"])
             win.destroy()
-            self.imported(result)
+            self.imported(result, rows[0]["uid"])
 
         foot = tk.Frame(win,bg=BG)
         foot.pack(fill="x",padx=14,pady=(0,14))
         button(foot,"保存到本机",submit,True)
         if draft:
             button(foot,"补齐记录 ID",number)
+
+    def backup(self):
+        folder = filedialog.askdirectory(title="选择备份目录（包含全部账号，未加密）",mustexist=True)
+        if folder:
+            target = core.backup_database(DB,folder)
+            messagebox.showinfo("全部账号已备份",f"备份文件已保存到\n{target}")
 
     def save(self):
         if not self.rows:

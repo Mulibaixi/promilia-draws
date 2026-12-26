@@ -1,5 +1,6 @@
 """Display statistics. Never join distinct observation categories."""
 from collections import Counter, defaultdict
+from typing import NamedTuple
 import tkinter as tk
 from tkinter import ttk
 import starview
@@ -10,32 +11,56 @@ INK,BLUE,MUTED,BG = "#203b53","#216c99","#567289","#edf5fa"
 ACCENTS=("#268cc1","#8274c5","#40a69d","#db9e49","#7396cd")
 
 
+def _progress_key(row):
+    # Only the two limited observation categories share progress across banners.
+    if "raw" in row:
+        pool = None if row["code"] in ("1", "2") else row["raw"]["pool_id"]
+        return row["uid"], row["code"], pool
+    return row["uid"], row["category"], row["pool"]
+
+
+class GoldEvent(NamedTuple):
+    row: dict
+    distance: int | None
+    initial: bool
+    reason: str
+
+    @property
+    def label(self):
+        if self.distance is None:
+            return self.reason
+        return ("首金 " if self.initial else "") + str(self.distance)
+
+
 def history(rows,coverage):
     groups=defaultdict(list)
     for row in rows:
-        # Only the two limited observation categories share progress across banners.
-        shared = "raw" in row and row["code"] in ("1","2")
-        key=(row["uid"],row["category"],None if shared else row["pool"])
-        groups[key].append(row)
+        groups[_progress_key(row)].append(row)
     events=[]
     for group in groups.values():
         first=group[0]
         source="raw" in first
-        complete=source and coverage.get((first["uid"],first["code"]),{}).get("complete")
-        ambiguous=source and (starview.uncertain(group) or
-                              coverage.get((first["uid"],first["code"]),{}).get("complete") is False)
+        complete = coverage.get((first["uid"],first["code"]),{}).get("complete") if source else None
+        issue = starview.uncertainty_reason(group) if source else ""
+        if complete is False:
+            issue = "分页未完成"
         previous=0
         for i,row in enumerate(group,1):
             if row["rarity"]!=5 or row.get("reason"):
                 continue
-            distance=i-previous if not ambiguous and (previous or complete) else None
-            events.append((row,distance,not previous))
+            reason = issue
+            if not reason and not previous and not complete:
+                reason = "分页未知" if source else "起点未知"
+            events.append(GoldEvent(row, None if reason else i-previous, not previous, reason))
             previous=i
-    return sorted(events,key=lambda e:e[0]["time"],reverse=True)
+    # A ten-pull shares one timestamp. Show its later rewards first, like the detail list.
+    return sorted(reversed(events),key=lambda e:e.row["time"],reverse=True)
 
 
 def trailing(rows,coverage):
     if not rows or "raw" not in rows[0] or rows[0]["category"]=="新手观测":
+        return None
+    if len({_progress_key(row) for row in rows}) != 1:
         return None
     if starview.uncertain(rows):
         return None
@@ -46,9 +71,9 @@ def trailing(rows,coverage):
 
 def scoped_history(account,coverage,scope):
     events=history(account,coverage)
-    return [(r,n,start) for r,n,start in events
-            if (scope[0] is None or r["category"]==scope[0])
-            and (scope[1] is None or r["pool"]==scope[1])]
+    return [e for e in events
+            if (scope[0] is None or e.row["category"]==scope[0])
+            and (scope[1] is None or e.row["pool"]==scope[1])]
 
 
 def overview(parent,rows,account,coverage,font,jump,details,scope):
@@ -57,14 +82,14 @@ def overview(parent,rows,account,coverage,font,jump,details,scope):
     events=scoped_history(account,coverage,scope)
     counts=Counter(r["rarity"] for r in valid)
     total=len(valid)
-    distances=[n for _,n,_ in events if n is not None]
-    first=any(n and start for _,n,start in events)
+    distances=[e.distance for e in events if e.distance is not None]
+    first=any(e.distance and e.initial for e in events)
     def txt(box,text,size=10,color=INK,bold=False,**kwargs):
         return tk.Label(box,text=text,font=(font,size,"bold" if bold else "normal"),
                         bg=box["bg"],fg=color,**kwargs)
     head=tk.Frame(parent,bg=BG)
     head.pack(fill="x",pady=(0,10))
-    title=scope[1] or scope[0] or "账号总览"
+    title=scope[1] or ("账号总览" if scope[0] is None else scope[0] or "未分类")
     txt(head,title,14,INK,True).pack(side="left")
     if star:
         codes={str(c) for c in CATEGORY_NAMES} if not scope[0] else {r["code"] for r in rows}
@@ -78,7 +103,7 @@ def overview(parent,rows,account,coverage,font,jump,details,scope):
     batches=len({(r["raw"]["pool_id"],r["raw"]["record_id"]) for r in valid}) if star else None
     average=(f"{sum(distances)/len(distances):.1f}".removesuffix(".0") if distances else "—")
     metrics=[("可统计抽数" if len(rows)>total else "观测总数",total,f"{batches} 批" if star else "按已录入记录"),
-             ("五星",counts[5],f"角色 {sum(r['kind']=='角色' for r,_,_ in events)}  ·  灵子 {sum(r['kind']=='灵子' for r,_,_ in events)}"),
+             ("五星",counts[5],f"角色 {sum(e.row['kind']=='角色' for e in events)}  ·  灵子 {sum(e.row['kind']=='灵子' for e in events)}"),
              ("五星占比",f"{counts[5]/total:.2%}" if total else "—",f"四星 {counts[4]}  ·  三星 {counts[3]}"),
              ("平均出金抽数",average,f"{len(distances)} 段"+(" · 含窗口首金" if first else " · 仅相邻五星"))]
     for i,(name,value,caption) in enumerate(metrics):
@@ -108,8 +133,12 @@ def overview(parent,rows,account,coverage,font,jump,details,scope):
         good=[r for r in subset if not r.get("reason")]
         value=len(good)
         code=next((str(c) for c,v in CATEGORY_NAMES.items() if v==cat),"")
-        known=coverage.get((rows[0]["uid"],code),{}).get("complete")
-        amount=f"{value} 抽    {sum(r['rarity']==5 for r in good)} 金" if value or (known and not subset) else ("待核" if subset else "未观测")
+        if value:
+            amount=f"{value} 抽    {sum(r['rarity']==5 for r in good)} 金"
+        elif subset:
+            amount="待核"
+        else:
+            amount=starview.empty_status(coverage, rows[0]["uid"], code)
         after=trailing(subset,coverage)
         if after is not None:
             amount+=f"   已垫 {after}"
@@ -147,10 +176,11 @@ def overview(parent,rows,account,coverage,font,jump,details,scope):
     def inspect(event):
         iid=tree.identify_row(event.y)
         if iid:
-            row=events[int(iid)][0]
-            portraits.inspect_item(parent,[e for e in events if (e[0]["name"],e[0]["kind"])==(row["name"],row["kind"])],font)
+            row=events[int(iid)].row
+            portraits.inspect_item(parent,[e for e in events if (e.row["name"],e.row["kind"])==(row["name"],row["kind"])],font)
     tree.bind("<Double-1>",inspect)
-    for i,(r,n,initial) in enumerate(events):
+    for i,event in enumerate(events):
+        r=event.row
         icon=portraits.picture(tree,r,26,26)
-        tree.insert("","end",iid=str(i),image=icon or "",values=(r["time"][5:10],r["name"],r["pool"],("首金 " if initial else "")+str(n) if n else "—"),
+        tree.insert("","end",iid=str(i),image=icon or "",values=(r["time"][5:10],r["name"],r["pool"],event.label),
                     tags=("alt",) if i%2==0 else ())

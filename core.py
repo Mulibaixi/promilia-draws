@@ -54,6 +54,20 @@ def _validate(row, number):
         raise ValueError(f"{prefix}的 time 应为有效日期时间 YYYY-MM-DD HH:MM:SS") from None
 
 
+def backup_database(db_path, folder):
+    prefix = datetime.now().strftime("history-%Y%m%d-%H%M%S-")
+    with closing(sqlite3.connect(Path(db_path).resolve().as_uri() + "?mode=ro", uri=True)) as source:
+        with NamedTemporaryFile(dir=folder, prefix=prefix, suffix=".sqlite3", delete=False) as file:
+            target = Path(file.name)
+        try:
+            with closing(sqlite3.connect(target)) as destination:
+                source.backup(destination)
+        except Exception:
+            target.unlink(missing_ok=True)
+            raise
+    return target
+
+
 def _open(db_path):
     Path(db_path).parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(db_path)
@@ -174,12 +188,17 @@ def _order(row):
             int(identity) if numeric else 0, identity)
 
 
-def records(db_path):
+def snapshot(db_path):
+    """Read draws and their pagination status in one SQLite transaction."""
     with closing(_open(db_path)) as db:
         db.row_factory = sqlite3.Row
         db.execute("BEGIN")
         regular = sorted((dict(row) for row in db.execute("SELECT * FROM draws")), key=_order)
-        return regular + starview.project(db)
+        return regular + starview.project(db), starview.pagination(db)
+
+
+def records(db_path):
+    return snapshot(db_path)[0]
 
 
 def coverage(db_path):
@@ -210,10 +229,10 @@ def export_file(rows, path):
     if suffix not in (".csv", ".json"):
         raise ValueError("导出文件名须以 .csv 或 .json 结尾")
     star = bool(rows and "raw" in rows[0])
+    if any(("raw" in r) != star for r in rows):
+        raise ValueError("不能混合导出星图和手动数据")
     if star:
         document = starview.document(rows)
-    elif any("raw" in r for r in rows):
-        raise ValueError("不能混合导出星图和手动数据")
     encoding = "utf-8-sig" if suffix == ".csv" else "utf-8"
     temp = NamedTemporaryFile("w", dir=target.parent, encoding=encoding, newline="", delete=False)
     try:
@@ -222,10 +241,12 @@ def export_file(rows, path):
                 json.dump(document if star else rows, temp, ensure_ascii=False, indent=2)
             else:
                 writer = csv.writer(temp)
-                fields = FIELDS + (("reason","pool_id","record_id","reward_index","item_type","item_id","gacha_time_raw") if star else ())
-                writer.writerow(fields)
+                fields = FIELDS + (("reason",) if star else ())
+                raw_fields = ("pool_id","record_id","reward_index","item_type","item_id","gacha_time_raw","category","verified") if star else ()
+                writer.writerow(fields + tuple("category_raw" if key == "category" else key for key in raw_fields))
                 for row in rows:
-                    writer.writerow([_csv_cell(row.get(key,row.get("raw",{}).get(key,""))) for key in fields])
+                    writer.writerow([_csv_cell(row.get(key,"")) for key in fields] +
+                                    [_csv_cell(row["raw"].get(key,"")) for key in raw_fields])
         os.replace(temp.name, target)
     finally:
         Path(temp.name).unlink(missing_ok=True)

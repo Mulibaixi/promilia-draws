@@ -1,4 +1,7 @@
 import csv
+import sqlite3
+from contextlib import closing
+from core import backup_database
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -12,6 +15,19 @@ class ArchiveTest(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.db = Path(folder.name) / "draws.db"
         self.row = dict(uid="42", pool="测试", id="1", time="2026-01-01 09:30:00", name="A", rarity=5)
+
+    def test_backup_database(self):
+        import_file(self.db, Path(__file__).with_name("example.json"))
+        import_file(self.db, Path(__file__).with_name("star-example.json"))
+        with closing(sqlite3.connect(self.db)) as db:
+            expected = list(db.iterdump())
+            first = backup_database(self.db, self.db.parent)
+        import_rows(self.db, [self.row])
+        second = backup_database(self.db, self.db.parent)
+        self.assertNotEqual(first, second)
+        with closing(sqlite3.connect(first)) as copy:
+            self.assertEqual(list(copy.iterdump()), expected)
+        self.assertEqual(records(second), records(self.db))
 
     def test_incremental(self):
         example = Path(__file__).with_name("example.json")
@@ -45,6 +61,17 @@ class ArchiveTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 import_file(self.db, source)
         self.assertEqual(records(self.db), [])
+
+    def test_mixed_export_preserves_target(self):
+        import_file(self.db, Path(__file__).with_name("star-example.json"))
+        star = records(self.db)[0]
+        for suffix in (".json", ".csv"):
+            target = self.db.with_suffix(suffix)
+            target.write_bytes(b"original")
+            for rows in ([star, self.row], [self.row, star]):
+                with self.assertRaisesRegex(ValueError, "不能混合导出"):
+                    export_file(rows, target)
+                self.assertEqual(target.read_bytes(), b"original")
 
     def test_csv(self):
         target = self.db.with_suffix(".csv")

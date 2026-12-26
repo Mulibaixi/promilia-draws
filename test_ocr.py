@@ -28,6 +28,16 @@ class OcrTests(unittest.TestCase):
         self.assertEqual(result.splitlines()[1].split()[0], "local-20261201120000-0002")
         self.assertEqual(ocr.number_rows(result), result)
 
+    def test_extend_numbered_draft(self):
+        row = "? 2026-12-01 12:00:00 5 角色 月光"
+        other = row.replace("12:00:00", "12:00:01")
+        first = ocr.number_rows(row)
+        extended = ocr.number_rows(first+"\n"+other+"\n"+row)
+        self.assertEqual(extended, ocr.number_rows(row+"\n"+other+"\n"+row))
+        self.assertEqual(extended.splitlines()[0], first)
+        with self.assertRaisesRegex(ValueError, "同秒"):
+            ocr.number_rows(row+"\n"+first)
+
     def test_table(self):
         def line(y,*texts):
             return [dict(x=i*200,y=y,h=18,text=t) for i,t in enumerate(texts) if t]

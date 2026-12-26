@@ -182,14 +182,24 @@ def _run(filename,bitmap):
 def number_rows(text):
     """Repeatable local IDs when a complete second is supplied in draw order."""
     seen = {}
+    numbered = set()
     result = []
     for line in text.splitlines():
         parts = line.split(maxsplit=3)
-        if len(parts)==4 and parts[0]=="?":
+        existing = re.fullmatch(r"local-([0-9]{14})-([0-9]{4})", parts[0]) if parts else None
+        if existing:
+            stamp, index = existing.groups()
+            if stamp in numbered and int(index) <= seen[stamp]:
+                raise ValueError("同秒已有编号无法保留当前顺序，请核对该秒记录的 ID")
+            seen[stamp] = max(seen.get(stamp, 0), int(index))
+        elif len(parts)==4 and parts[0]=="?":
             stamp = parts[1].replace("-", "") + parts[2].replace(":", "")
             if not re.fullmatch(r"[0-9]{14}", stamp):
                 raise ValueError("请先核对日期和时间")
             seen[stamp] = seen.get(stamp,0)+1
+            if seen[stamp] > 9999:
+                raise ValueError("同秒记录超出四位编号范围，请核对该秒记录的 ID")
+            numbered.add(stamp)
             line = f"local-{stamp}-{seen[stamp]:04d} " + " ".join(parts[1:])
         result.append(line)
     return "\n".join(result)
