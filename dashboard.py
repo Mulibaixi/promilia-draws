@@ -76,7 +76,17 @@ def scoped_history(account,coverage,scope):
             and (scope[1] is None or e.row["pool"]==scope[1])]
 
 
-def overview(parent,rows,account,coverage,font,jump,details,scope):
+def page_counts(rows, coverage, scope):
+    uid = rows[0]["uid"]
+    codes = {r["code"] for r in rows}
+    if scope[0] is None:
+        codes.update(str(c) for c in CATEGORY_NAMES)
+        codes.update(code for owner,code in coverage if owner == uid)
+    complete = sum(bool(coverage.get((uid,c),{}).get("complete")) for c in codes)
+    return complete, len(codes)
+
+
+def overview(parent,rows,account,coverage,font,jump,details,scope,supplement=None):
     star="raw" in rows[0]
     valid=[r for r in rows if not r.get("reason")]
     events=scoped_history(account,coverage,scope)
@@ -90,12 +100,16 @@ def overview(parent,rows,account,coverage,font,jump,details,scope):
     head=tk.Frame(parent,bg=BG)
     head.pack(fill="x",pady=(0,10))
     title=scope[1] or ("账号总览" if scope[0] is None else scope[0] or "未分类")
-    txt(head,title,14,INK,True).pack(side="left")
     if star:
-        codes={str(c) for c in CATEGORY_NAMES} if not scope[0] else {r["code"] for r in rows}
-        completed=sum(bool(coverage.get((rows[0]["uid"],c),{}).get("complete")) for c in codes)
-        tk.Button(head,text=f"分页完成  {completed} / {len(codes)}   ›",command=details,
+        completed, total_codes = page_counts(rows, coverage, scope)
+        tk.Button(head,text=f"分页完成  {completed} / {total_codes}   ›",command=details,
                   bg="white",fg=BLUE,font=(font,9),relief="flat",cursor="hand2").pack(side="right")
+        if supplement:
+            tk.Button(head,text="本地补录  ›",command=supplement, bg="white",fg=BLUE,
+                      font=(font,9),relief="flat",cursor="hand2").pack(side="right",padx=8)
+    txt(head,title,14,INK,True).pack(side="left")
+    if any(r.get("local") for r in rows):
+        txt(head,"   含本地补录",9,"#975914").pack(side="left")
     if len(rows)>total:
         txt(head,f"   {len(rows)-total} 行待核，未计入统计",9,"#a04d38").pack(side="left")
     cards=tk.Frame(parent,bg=BG)

@@ -9,6 +9,7 @@ from update_ui import Updates
 import dashboard
 import distribution
 import monthly
+import notes_ui
 import portraits
 import game_window
 from labels import CATEGORY_NAMES
@@ -292,10 +293,19 @@ class App:
         button(win,"用所选时间录入",use,True)
 
     def refresh(self, selected_uid=None):
+        # A local banner rename changes the display label but not its source identity.
+        previous = getattr(self, "rows", [])
+        banner = None
+        if previous and "raw" in previous[0] and self.scopes.get(self.pool.get(), (None, None))[1] is not None:
+            banner = previous[0]["raw"]["pool_id"]
         self.all, self.coverage = core.snapshot(DB)
         self.uid.choices(sorted({r["uid"] for r in self.all} | {k[0] for k in self.coverage}))
         if selected_uid is not None:
             self.uid.set(selected_uid)
+        elif banner is not None and previous[0]["uid"] == self.uid.get():
+            row = next((r for r in self.all if r["uid"] == previous[0]["uid"] and r["raw"]["pool_id"] == banner), None)
+            if row:
+                self.pool.set(row["category"]+"  /  "+row["pool"])
         self.pools()
 
     def select(self, box, values):
@@ -359,6 +369,9 @@ class App:
         if dates:
             self.caption.config(text=f"{min(dates)}   —   {max(dates)}    ·    "+("北京时间" if star else "记录时间"))
         account=[r for r in self.all if r["uid"]==self.uid.get()]
+        supplement = None
+        if star and self.view in ("概览","观测明细") and starview.supplements(account):
+            supplement = lambda: notes_ui.show(self.root, DB, account, FONT, self.refresh)
         if self.view=="月度回顾":
             monthly.render(self.body, self.rows, FONT, self.month,
                            lambda month: setattr(self, "month", month), self.show_date)
@@ -371,7 +384,7 @@ class App:
             portraits.gallery(self.body,events,FONT)
             return
         if self.view=="概览":
-            dashboard.overview(self.body,self.rows,account,self.coverage,FONT,self.jump,self.star_details,scope)
+            dashboard.overview(self.body,self.rows,account,self.coverage,FONT,self.jump,self.star_details,scope,supplement)
             return
         tools = tk.Frame(self.body,bg=BG)
         tools.pack(fill="x",pady=(0,6))
@@ -387,6 +400,8 @@ class App:
         info = label(tools,"",9,MUTED)
         detail = tk.Frame(self.body,bg=BG)
         detail.pack(side="bottom",fill="x",pady=(6,0))
+        if supplement:
+            button(detail, "本地补录  ›", supplement)
         label(detail,"选中行的记录 ID  ",9,MUTED).pack(side="left")
         identity = tk.StringVar()
         ttk.Entry(detail,textvariable=identity,state="readonly",font=(FONT,10)).pack(side="left",fill="x",expand=True)
@@ -398,7 +413,8 @@ class App:
             row = visible[tree.index(selected[0])] if selected else None
             raw = row.get("raw") if row else None
             identity.set(raw["record_id"] if raw else row["id"] if row else "")
-            reward.config(text=f"  奖励序号 {raw['reward_index']}" if raw else "")
+            local = "   本地补录 "+row["local"] if raw and row["local"] else ""
+            reward.config(text=f"  奖励序号 {raw['reward_index']}"+local if raw else "")
         page = 0
         def show(target):
             nonlocal page
@@ -457,7 +473,7 @@ class App:
         label(win,"分页完成代表本次查询已读至末页，无法证明更早的历史完整。",9,MUTED).pack(padx=18)
         for code in sorted(codes,key=int):
             obs=self.coverage.get((uid,code))
-            title=CATEGORY_NAMES.get(int(code),codes[code] or "未收录类别")
+            title=CATEGORY_NAMES.get(int(code),codes[code] or "未收录类别 "+code)
             detail="未观测"
             if obs:
                 when=starview.clock(obs["observedAt"]) or "时间未知"

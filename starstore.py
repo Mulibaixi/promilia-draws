@@ -75,6 +75,8 @@ def _observe(db, uid, doc):
     for code, obs in categories.items():
         if not isinstance(obs, dict) or obs.get("status") == "unobserved":
             continue
+        if not re.fullmatch(r"0|[1-9][0-9]{0,15}", code):
+            raise ValueError("星图分页类别编号无效")
         pages = _count(obs.get("pages"))
         complete = obs.get("complete")
         stamp = obs.get("observedAt", section.get("observedAt"))

@@ -1,8 +1,16 @@
 import unittest
-from dashboard import history, trailing
+from dashboard import history, trailing, page_counts
 
 
 class DashboardTest(unittest.TestCase):
+    def test_pagination_includes_future_categories(self):
+        rows = [dict(uid="me",code="7")]
+        coverage = {("me",k):dict(complete=True) for k in ("1","2","8","9","10")}
+        coverage["me","11"] = dict(complete=False)
+        coverage["other","12"] = dict(complete=True)
+        self.assertEqual(page_counts(rows, coverage, (None,None)), (5,7))
+        self.assertEqual(page_counts(rows, coverage, ("未收录类别 7",None)), (0,1))
+
     def test_two_golds_in_one_batch_newest_first(self):
         rows = [dict(uid="demo", category="弦定观测", code="1", pool="甲", time="12:00:00",
                      raw=dict(pool_id=1001, record_id="1", reward_index=i),

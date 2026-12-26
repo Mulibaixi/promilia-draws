@@ -5,6 +5,8 @@ from catalog import ITEMS as BASE
 from labels import POOLS, CATEGORY_NAMES, EXTRA_ITEMS
 
 ITEMS = {**BASE, **EXTRA_ITEMS}
+KINDS = {"1": "角色", "9": "灵子"}
+BANNERS = {key: value[1] for key, value in POOLS.items()} | {10001: "恒序观测"}
 import starstore
 
 PREFIX = "星图 · "
@@ -15,6 +17,29 @@ def init(db):
     starstore.init(db)
     db.execute("""CREATE TABLE IF NOT EXISTS star_labels (
         uid TEXT, code TEXT, label TEXT, PRIMARY KEY(uid,code))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS star_notes (
+        uid TEXT, kind TEXT, code TEXT, name TEXT, rarity INTEGER,
+        PRIMARY KEY(uid,kind,code))""")
+
+
+def unknown_item(raw):
+    item = raw["item_id"]
+    kind = KINDS.get(raw["item_type"])
+    if kind and item and item.strip("0") and item not in ITEMS:
+        return kind, item
+
+
+def supplements(rows):
+    """Group unlisted identities in one account, including existing corrections."""
+    groups = defaultdict(list)
+    for row in reversed(rows):
+        raw = row["raw"]
+        item = unknown_item(raw)
+        if item:
+            groups[item].append(row)
+        if raw["pool_id"] and raw["pool_id"] not in BANNERS:
+            groups["卡池", str(raw["pool_id"])].append(row)
+    return groups
 
 
 def code_for(pool):
@@ -33,6 +58,7 @@ def clock(raw):
 
 def project(db):
     labels = {(u,c):v for u,c,v in db.execute("SELECT uid,code,label FROM star_labels")}
+    notes = {(u,k,c):(n,s) for u,k,c,n,s in db.execute("SELECT * FROM star_notes")}
     groups = defaultdict(list)
     for row in starstore.rows(db):
         groups[row["uid"],row["pool_id"],row["record_id"]].append(row)
@@ -41,7 +67,19 @@ def project(db):
         batch.sort(key=lambda r:-r["reward_index"])
         code = code_for(pool)
         category = CATEGORY_NAMES.get(int(code),labels.get((uid,code),"未收录类别 "+code))
-        banner = POOLS[pool][1] if pool in POOLS else ("恒序观测" if pool==10001 else "未收录卡池 "+str(pool))
+        banner = BANNERS.get(pool)
+        local_pool = None
+        if not banner:
+            local_pool = notes.get((uid, "卡池", str(pool)))
+            # The range selector uses display names. Preserve the ID for reruns with equal names.
+            banner = f"{local_pool[0]} · #{pool}" if local_pool else "未收录卡池 "+str(pool)
+        resolved = []
+        for row in batch:
+            key = unknown_item(row)
+            note = notes.get((uid, *key)) if key else None
+            item = row["item_id"]
+            value = (key[0], *note) if note else ITEMS.get(item, ("", "物品 #"+(item or "?"), None))
+            resolved.append(value)
         indexes = [r["reward_index"] for r in batch]
         times = {r["gacha_time_raw"] for r in batch}
         reason = ""
@@ -53,18 +91,18 @@ def project(db):
             reason = "时间待核"
         elif any(r.get("category") not in (None,code) for r in batch):
             reason = "分类冲突"
-        elif any(r["item_id"] in ITEMS and
-                 r["item_type"] != {"角色":"1","灵子":"9"}[ITEMS[r["item_id"]][0]] for r in batch):
+        elif any(r["item_id"] in ITEMS and KINDS.get(r["item_type"]) != ITEMS[r["item_id"]][0] for r in batch):
             reason = "类型待核"
-        elif any(not r["item_type"] or r["item_id"] not in ITEMS for r in batch):
+        elif any(not kind for kind, _, _ in resolved):
             reason = "奖励待核"
-        for row in batch:
-            item = row["item_id"]
-            kind,name,stars = ITEMS.get(item,("","物品 #"+(item or "?"),None))
+        for row, (kind,name,stars) in zip(batch, resolved):
             index = row["reward_index"]
+            local = [kind] if kind and row["item_id"] not in ITEMS else []
+            if local_pool:
+                local.append("卡池")
             result.append(dict(uid=PREFIX+uid,pool=banner,category=category,
                                kind=kind,name=name,rarity=stars,time=clock(row["gacha_time_raw"]),
-                               id=f"{rid}:{index}",raw=row,code=code,reason=reason))
+                               id=f"{rid}:{index}",raw=row,code=code,reason=reason, local="、".join(local)))
     return sorted(result,key=lambda r:(r["time"],r["raw"]["record_id"],
                   r["uid"],r["raw"]["pool_id"],-r["raw"]["reward_index"]))
 

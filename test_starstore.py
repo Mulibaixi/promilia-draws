@@ -42,6 +42,14 @@ class StarTest(unittest.TestCase):
             s.ingest(self.db,self.doc)
         self.assertEqual(s.coverage(self.db),[dict(uid="0012",code="2",pages=0,complete=False,observedAt=3)])
 
+    def test_reject_bad_category_key_before_saving(self):
+        for code in ("01", "7"*5000):
+            g = dict(status="observed",categories={code:dict(pages=1, complete=True)})
+            self.doc["promilia"] = dict(coverage=dict(gacha=g))
+            with self.assertRaisesRegex(ValueError, "分页类别"):
+                s.ingest(self.db,self.doc)
+            self.assertEqual(s.rows(self.db),[])
+
     def test_invalid(self):
         for change in [dict(schema_version=True),dict(items=None),dict(account=dict(uid="000")),
                        dict(account=dict(uid=2**53)),dict(gacha=[dict(self.r,item_id=True)]),

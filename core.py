@@ -217,6 +217,37 @@ def set_label(db_path, uid, code, label):
             db.execute("INSERT INTO star_labels VALUES (?,?,?)",(uid,code,label))
 
 
+def set_note(db_path, uid, kind, code, name, rarity=None):
+    """Set or remove a local catalog entry, leaving the imported rewards unchanged."""
+    with closing(_open(db_path)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        if kind == "卡池":
+            found = db.execute("SELECT 1 FROM star_draws WHERE uid=? AND pool_id=? LIMIT 1",
+                               (uid, code)).fetchone()
+            if not found or str(int(code)) != code or int(code) in starview.BANNERS or int(code) <= 0:
+                raise ValueError("请选择当前星图账号未收录的卡池")
+            rarity = None
+        else:
+            item_type = next((k for k,v in starview.KINDS.items() if v == kind), None)
+            found = db.execute("SELECT 1 FROM star_draws WHERE uid=? AND item_type=? AND item_id=? LIMIT 1",
+                               (uid, item_type, code)).fetchone()
+            if not found or code in starview.ITEMS or not code.strip("0"):
+                raise ValueError("请选择当前星图账号未收录的角色或灵子")
+            if name is not None and (type(rarity) is not int or not 1 <= rarity <= 5):
+                raise ValueError("请核对并选择星级")
+        db.execute("DELETE FROM star_notes WHERE uid=? AND kind=? AND code=?", (uid,kind,code))
+        if name is None:
+            return
+        name = name.strip()
+        if not 1 <= len(name) <= 32 or not name.isprintable():
+            raise ValueError("名称应为 1 至 32 个可打印字符")
+        if kind != "卡池" and (any((kind,name) == (k,n) for k,n,_ in starview.ITEMS.values())
+                or db.execute("SELECT 1 FROM star_notes WHERE uid=? AND kind=? AND name=?",
+                              (uid,kind,name)).fetchone()):
+            raise ValueError("图鉴已有同类型同名奖励，请核对名称和编号")
+        db.execute("INSERT INTO star_notes VALUES (?,?,?,?,?)", (uid,kind,code,name,rarity))
+
+
 def _csv_cell(value):
     if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@", "＝", "＋", "－", "＠")):
         return "'" + value
@@ -241,7 +272,7 @@ def export_file(rows, path):
                 json.dump(document if star else rows, temp, ensure_ascii=False, indent=2)
             else:
                 writer = csv.writer(temp)
-                fields = FIELDS + (("reason",) if star else ())
+                fields = FIELDS + (("reason","local") if star else ())
                 raw_fields = ("pool_id","record_id","reward_index","item_type","item_id","gacha_time_raw","category","verified") if star else ()
                 writer.writerow(fields + tuple("category_raw" if key == "category" else key for key in raw_fields))
                 for row in rows:
