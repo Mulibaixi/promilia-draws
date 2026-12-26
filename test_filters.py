@@ -15,12 +15,30 @@ class ScopeTests(unittest.TestCase):
         self.enterContext(patch.object(app, "DB", self.path / "db"))
         root = app.tk.Tk()
         root.withdraw()
-        self.addCleanup(root.destroy)
         row = dict(uid="demo", pool="活动", category="弦定观测", id="1", kind="角色",
                    name="旧记录", time="2026-01-01 10:00:00", rarity=5)
         app.core.import_rows(app.DB, [row, dict(row, category="", name="未分类记录")])
         with patch.object(app.updater, "FROZEN", True):
             self.ui = app.App(root)
+        self.addCleanup(self.ui.close)
+        root.update_idletasks()
+
+    def test_only_poll_while_watching(self):
+        ui = self.ui
+        source = self.path / "watch.json"
+        source.write_text("[]")
+        def timers():
+            return ui.root.tk.call("after","info")
+        with patch.object(app.filedialog, "askopenfilename", return_value=str(source)), \
+             patch.object(app.messagebox, "askokcancel", return_value=True):
+            ui.watch()
+            timer = ui.watch_timer
+            self.assertIn(timer, timers())
+            ui.watch()
+            self.assertNotIn(timer, timers())
+            self.assertIn(ui.watch_timer, timers())
+        ui.stop(refresh=False)
+        self.assertNotIn(ui.watch_timer, timers())
 
     def test_new_uid_equal_to_previous_display_label(self):
         ui = self.ui

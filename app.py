@@ -138,6 +138,7 @@ class App:
         menu = tk.Menu(export,tearoff=0,font=(FONT,10))
         export.config(menu=menu)
         menu.add_command(label="导出当前范围（JSON / CSV）…",command=self.save)
+        menu.add_command(label="导出各月汇总（无账号 CSV）…",command=self.save_months)
         menu.add_command(label="备份全部账号（SQLite）…",command=self.backup)
         export.pack(side="right",padx=4)
         def fit_toolbar(event):
@@ -165,22 +166,23 @@ class App:
         DB.parent.mkdir(exist_ok=True)
         self.refresh()
         self.updates = Updates(self,banner,DB.parent)
-        root.after(1000,self.tick)
 
     def close(self):
         if not self.updates.closing():
             return
-        self.stop()
+        self.stop(refresh=False)
         self.worker.shutdown(wait=False,cancel_futures=True)
         self.root.destroy()
 
-    def stop(self):
+    def stop(self, refresh=True):
         if self.watcher:
+            self.root.after_cancel(self.watch_timer)
             self.watcher.stop()
             self.watcher = None
             self.auto.config(text="自动获取  ▾")
             self.status.config(text="已停止监测，已开始的写入仍可能完成。")
-            self.root.after(500,self.refresh)
+            if refresh:
+                self.root.after(500,self.refresh)
 
     def watch(self):
         path = filedialog.askopenfilename(title="选择要监测的本地记录",filetypes=[("JSON","*.json")])
@@ -189,6 +191,7 @@ class App:
             watcher = Watcher(DB,path)
             self.stop()
             self.watcher = watcher
+            self.watch_timer = self.root.after(1000,self.tick)
             self.auto.config(text="监测中  ▾")
             self.status.config(text="正在监测  ·  "+Path(path).name[:70])
 
@@ -201,7 +204,8 @@ class App:
         except ValueError as error:
             self.status.config(text="监测异常  ·  "+str(error)[:85])
         finally:
-            self.root.after(1000,self.tick)
+            if self.watcher:
+                self.watch_timer = self.root.after(1000,self.tick)
 
     def process(self,func,path,callback,on_error=None):
         if self.task:
@@ -594,20 +598,31 @@ class App:
             target = core.backup_database(DB,folder)
             messagebox.showinfo("全部账号已备份",f"备份文件已保存到\n{target}")
 
-    def save(self):
+    def save_months(self):
+        self.save(summary=True)
+
+    def save(self, summary=False):
         if not self.rows:
             messagebox.showinfo("暂无记录","请先导入或手动录入观测。")
             return
         rows = self.rows
         if rows != filtered(self.all,self.uid.get(),self.scopes[self.pool.get()]):
             raise ValueError("卡池选择已变化，请重新选择后导出")
-        path = filedialog.asksaveasfilename(title=f"导出将包含完整账号，请谨慎分享  /  {self.pool.get()}",
-            defaultextension=".json",filetypes=[("JSON","*.json"),("CSV","*.csv")])
+        if summary:
+            path = filedialog.asksaveasfilename(title=f"当前范围全部月份，按类别汇总，不含账号与池名  /  {self.pool.get()}",
+                initialfile="观测月报.csv",defaultextension=".csv",filetypes=[("CSV","*.csv")])
+        else:
+            path = filedialog.asksaveasfilename(title=f"导出将包含完整账号，请谨慎分享  /  {self.pool.get()}",
+                defaultextension=".json",filetypes=[("JSON","*.json"),("CSV","*.csv")])
         if path:
             if self.watcher and Path(path).resolve()==self.watcher.path.resolve():
                 raise ValueError("不能覆盖正在监测的源文件，请另选导出位置")
-            core.export_file(rows,path)
-            self.status.config(text=f"已导出范围 {len(rows)} 条记录  ·  {Path(path).name}")
+            if summary:
+                monthly.export_summary(rows, path)
+                self.status.config(text=f"已导出当前范围各月汇总，不含账号和池名  ·  {Path(path).name}")
+            else:
+                core.export_file(rows,path)
+                self.status.config(text=f"已导出范围 {len(rows)} 条记录  ·  {Path(path).name}")
 
 
 if __name__ == "__main__":

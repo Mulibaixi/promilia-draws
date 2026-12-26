@@ -72,9 +72,10 @@ class NoteTests(unittest.TestCase):
         core.set_note(self.db, self.uid, "角色", "999999", "新角色", 5)
         root = app.tk.Tk()
         root.withdraw()
-        self.addCleanup(root.destroy)
         with patch.object(app, "DB", self.db), patch.object(app.updater, "FROZEN", True):
             ui = app.App(root)
+            self.addCleanup(ui.close)
+            root.update_idletasks()
             ui.jump("未收录类别 7  /  未收录卡池 7001")
             for undo in (False, True):
                 header = ui.body.winfo_children()[0]

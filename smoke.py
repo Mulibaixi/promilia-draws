@@ -78,6 +78,10 @@ with tempfile.TemporaryDirectory() as folder:
             ui.save()
         assert target.stat().st_size
     assert app.core.import_file(app.DB,target)==(0,6)
+    report = Path(folder)/"summary.csv"
+    with patch.object(app.filedialog, "asksaveasfilename", return_value=str(report)):
+        ui.save_months()
+    assert report.read_text(encoding="utf-8-sig").splitlines()[1:] == ["2026-01,未分类,6,2,0"]
     ui.manual()
     win=root.grab_current()
     widgets=win.winfo_children()

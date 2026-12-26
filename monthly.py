@@ -1,11 +1,14 @@
 """Calendar of recorded draws, scoped to one account and the selected banners."""
 import calendar
+import csv
 from collections import defaultdict
 from dataclasses import dataclass
+from pathlib import Path
 import tkinter as tk
 from tkinter import ttk
 
 from dashboard import BG, BLUE, INK, MUTED
+import core
 
 
 @dataclass
@@ -43,6 +46,26 @@ def summarize(rows):
         else:
             months[row["time"][:7]].add(row)
     return dict(sorted(months.items(), reverse=True)), undated
+
+
+def export_summary(rows, path):
+    """Export monthly totals only. Never include IDs or free-form user labels."""
+    if Path(path).suffix.lower() != ".csv":
+        raise ValueError("月报文件名须以 .csv 结尾")
+    if len({row["uid"] for row in rows}) != 1:
+        raise ValueError("请选择单个账号的记录")
+    groups = defaultdict(Tally)
+    for row in rows:
+        category = row["category"]
+        if category not in core.CATEGORIES:
+            code = row.get("code", "")
+            category = "未收录类别 " + code if code.isdecimal() else "未分类"
+        groups[row["time"][:7] or "时间待核", category].add(row)
+    with core.export_target(path) as target:
+        writer = csv.writer(target)
+        writer.writerow(("月份", "观测类别", "有效抽数", "五星次数", "待核行数"))
+        for (month, category), count in sorted(groups.items()):
+            writer.writerow((month, category, count.draws, count.gold, count.pending))
 
 
 def render(parent, rows, font, selected, remember, details):

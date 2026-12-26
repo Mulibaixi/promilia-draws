@@ -1,6 +1,6 @@
 """Offline draw archive and interchange format."""
 
-from contextlib import closing
+from contextlib import closing, contextmanager
 import csv
 from datetime import datetime, timedelta, timezone
 import re
@@ -254,30 +254,36 @@ def _csv_cell(value):
     return value
 
 
-def export_file(rows, path):
+@contextmanager
+def export_target(path):
     target = Path(path)
     suffix = target.suffix.lower()
     if suffix not in (".csv", ".json"):
         raise ValueError("导出文件名须以 .csv 或 .json 结尾")
+    encoding = "utf-8-sig" if suffix == ".csv" else "utf-8"
+    temp = NamedTemporaryFile("w", dir=target.parent, encoding=encoding, newline="", delete=False)
+    try:
+        with temp:
+            yield temp
+        os.replace(temp.name, target)
+    finally:
+        Path(temp.name).unlink(missing_ok=True)
+
+
+def export_file(rows, path):
     star = bool(rows and "raw" in rows[0])
     if any(("raw" in r) != star for r in rows):
         raise ValueError("不能混合导出星图和手动数据")
     if star:
         document = starview.document(rows)
-    encoding = "utf-8-sig" if suffix == ".csv" else "utf-8"
-    temp = NamedTemporaryFile("w", dir=target.parent, encoding=encoding, newline="", delete=False)
-    try:
-        with temp:
-            if suffix == ".json":
-                json.dump(document if star else rows, temp, ensure_ascii=False, indent=2)
-            else:
-                writer = csv.writer(temp)
-                fields = FIELDS + (("reason","local") if star else ())
-                raw_fields = ("pool_id","record_id","reward_index","item_type","item_id","gacha_time_raw","category","verified") if star else ()
-                writer.writerow(fields + tuple("category_raw" if key == "category" else key for key in raw_fields))
-                for row in rows:
-                    writer.writerow([_csv_cell(row.get(key,"")) for key in fields] +
-                                    [_csv_cell(row["raw"].get(key,"")) for key in raw_fields])
-        os.replace(temp.name, target)
-    finally:
-        Path(temp.name).unlink(missing_ok=True)
+    with export_target(path) as temp:
+        if Path(path).suffix.lower() == ".json":
+            json.dump(document if star else rows, temp, ensure_ascii=False, indent=2)
+        else:
+            writer = csv.writer(temp)
+            fields = FIELDS + (("reason","local") if star else ())
+            raw_fields = ("pool_id","record_id","reward_index","item_type","item_id","gacha_time_raw","category","verified") if star else ()
+            writer.writerow(fields + tuple("category_raw" if key == "category" else key for key in raw_fields))
+            for row in rows:
+                writer.writerow([_csv_cell(row.get(key,"")) for key in fields] +
+                                [_csv_cell(row["raw"].get(key,"")) for key in raw_fields])

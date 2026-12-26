@@ -12,7 +12,7 @@ import urllib.request
 import urllib.parse
 import zipfile
 
-VERSION = "0.7.0"
+VERSION = "0.8.0"
 REPO = "Mulibaixi/promilia-draws"
 API = f"https://api.github.com/repos/{REPO}/releases/latest"
 PAGE = f"https://github.com/{REPO}/releases"

@@ -1,6 +1,9 @@
 import unittest
+import csv
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
-from monthly import summarize, Tally
+from monthly import summarize, Tally, export_summary
 from stats import detail_matches, filtered
 
 
@@ -32,3 +35,23 @@ class CalendarTests(unittest.TestCase):
         self.assertEqual(len(detail_matches(rows, "2026-12-31", False)), 4)
         self.assertEqual(len(detail_matches(rows, "日期 2026-12-31", False)), 3)
         self.assertEqual(detail_matches(rows, "日期 2026-12", True), [self.rows[0]])
+
+    def test_summary_has_only_aggregate_fields(self):
+        rows = filtered(self.rows, "a", (None, None))
+        rows.append(dict(rows[0], pool="隐私池", id="私人编号", name="私人名称"))
+        with TemporaryDirectory() as folder:
+            path = Path(folder)/"report.csv"
+            export_summary(rows, path)
+            with path.open(encoding="utf-8-sig", newline="") as f:
+                self.assertEqual(list(csv.reader(f)), [
+                    ["月份","观测类别","有效抽数","五星次数","待核行数"],
+                    ["2026-12","弦定观测","3","2","0"],
+                    ["2026-12","羁点观测","0","0","1"],
+                    ["2027-01","弦定观测","1","1","0"],
+                    ["时间待核","弦定观测","0","0","1"]])
+            before = path.read_bytes()
+            with self.assertRaises(ValueError):
+                export_summary(self.rows, path)
+            self.assertEqual(before, path.read_bytes())
+            with self.assertRaises(ValueError):
+                export_summary(rows, path.with_suffix(".json"))
