@@ -8,6 +8,7 @@ import updater
 from update_ui import Updates
 import dashboard
 import distribution
+import monthly
 import portraits
 import game_window
 from labels import CATEGORY_NAMES
@@ -17,7 +18,7 @@ import game_log
 from watch import Watcher
 
 ASSETS = Path(__file__).resolve().parent
-from stats import summarize, scopes, filtered
+from stats import summarize, scopes, filtered, detail_matches
 
 DB = Path.home() / ".promilia-draws" / "history.sqlite3"
 BG, INK, BLUE, MUTED = "#eff6fb", "#203c56", "#2876ac", "#516f88"
@@ -75,6 +76,7 @@ class App:
         root.configure(bg=BG)
         self.view = "概览"
         self.detail_scope = None
+        self.month = None
         self.relative_distribution = tk.BooleanVar(root)
         self.watcher = None
         self.worker = ThreadPoolExecutor(max_workers=1)
@@ -148,9 +150,9 @@ class App:
         nav = tk.Frame(root,bg=BG)
         nav.pack(fill="x",padx=24,pady=(0,10))
         self.nav={}
-        for title in ("概览","五星图鉴","出金分布","观测明细"):
+        for title in ("概览","五星图鉴","出金分布","月度回顾","观测明细"):
             tab=tk.Button(nav,text=title,font=(FONT,10,"bold"),relief="flat",
-                          cursor="hand2",padx=17,pady=5,command=lambda name=title:self.switch(name))
+                          cursor="hand2",padx=13,pady=5,command=lambda name=title:self.switch(name))
             tab.pack(side="left")
             self.nav[title]=tab
         self.caption=label(nav,"",9,MUTED)
@@ -317,6 +319,10 @@ class App:
         self.pool.set(key)
         self.draw()
 
+    def show_date(self, date):
+        self.detail_filters = ("日期 " + date, False, 0)
+        self.switch("观测明细")
+
     def draw(self, *_):
         for key,tab in self.nav.items():
             tab.config(bg=BLUE if self.view==key else "white",fg="white" if self.view==key else MUTED)
@@ -324,6 +330,8 @@ class App:
         for widget in self.body.winfo_children():
             widget.destroy()
         scope = self.scopes[self.pool.get()]
+        if self.detail_scope != (self.uid.get(),scope):
+            self.month = None
         if self.view != "观测明细" or self.detail_scope != (self.uid.get(),scope):
             self.detail_filters = ("", False, 0)
         self.detail_scope = self.uid.get(),scope
@@ -351,6 +359,10 @@ class App:
         if dates:
             self.caption.config(text=f"{min(dates)}   —   {max(dates)}    ·    "+("北京时间" if star else "记录时间"))
         account=[r for r in self.all if r["uid"]==self.uid.get()]
+        if self.view=="月度回顾":
+            monthly.render(self.body, self.rows, FONT, self.month,
+                           lambda month: setattr(self, "month", month), self.show_date)
+            return
         if self.view=="出金分布":
             distribution.render(self.body,account,self.coverage,scope,FONT,self.relative_distribution)
             return
@@ -391,8 +403,7 @@ class App:
         def show(target):
             nonlocal page
             needle = query.get().strip().casefold()
-            hits = [r for r in reversed(self.rows) if (not gold.get() or (r["rarity"]==5 and not r.get("reason")))
-                    and (not needle or any(needle in r[k].casefold() for k in ("name","id","pool","time")))]
+            hits = detail_matches(self.rows, needle, gold.get())
             pages = max(1,(len(hits)+99)//100)
             page = min(max(0,target),pages-1)
             self.detail_filters = query.get(), gold.get(), page

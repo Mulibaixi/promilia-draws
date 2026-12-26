@@ -53,3 +53,31 @@ class ScopeTests(unittest.TestCase):
         self.assertEqual([r["name"] for r in self.ui.rows], ["未分类记录"])
         header = self.ui.body.winfo_children()[0]
         self.assertEqual(header.winfo_children()[0].cget("text"), "未分类")
+
+    def test_calendar_scope_refresh_and_details(self):
+        ui = self.ui
+        app.core.import_rows(app.DB, [dict(ui.rows[0], id="2", time="2027-02-02 12:00:00")])
+        ui.refresh()
+        ui.switch("月度回顾")
+        self.assertEqual(ui.month, "2027-02")
+
+        def widgets(parent):
+            for w in parent.winfo_children():
+                yield w
+                yield from widgets(w)
+
+        timeline = next(w for w in widgets(ui.body) if isinstance(w, app.ttk.Treeview))
+        timeline.selection_set("2026-01")
+        ui.root.update()
+        self.assertEqual(ui.month, "2026-01")
+        ui.refresh()
+        self.assertEqual(ui.month, "2026-01")
+        next(w for w in widgets(ui.body) if isinstance(w, app.tk.Button)).invoke()
+        self.assertEqual(ui.view, "观测明细")
+        self.assertEqual(ui.detail_filters, ("日期 2026-01", False, 0))
+        tree = next(w for w in widgets(ui.body) if isinstance(w, app.ttk.Treeview))
+        self.assertEqual(len(tree.get_children()), 2)
+        ui.switch("月度回顾")
+        self.assertEqual(ui.month, "2026-01")
+        ui.jump("未分类")
+        self.assertEqual(ui.month, "2027-02")

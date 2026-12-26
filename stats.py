@@ -1,6 +1,17 @@
 from collections import Counter
 
 
+def detail_matches(rows, needle, gold):
+    # Calendar jumps must not match unrelated dates in names or record IDs.
+    def matches(row):
+        if needle.startswith("日期 "):
+            return row["time"].startswith(needle[3:])
+        return not needle or any(needle in row[k].casefold() for k in ("name", "id", "pool", "time"))
+
+    return [r for r in reversed(rows) if (not gold or (r["rarity"] == 5 and not r.get("reason")))
+            and matches(r)]
+
+
 def summarize(rows):
     counts = Counter(r["rarity"] for r in rows)
     if len({(r.get("uid"),r.get("category"),r.get("pool")) for r in rows})>1:
